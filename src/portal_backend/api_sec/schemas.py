@@ -86,6 +86,20 @@ def _validate_call_sign(value):
         raise ValidationError("Not a valid amateur radio call sign.")
 
 
+class UpdateUserSchema(StrictSchema):
+    display_name = fields.String(validate=validate.Length(min=1, max=255))
+    username = fields.String(allow_none=True, validate=validate.Length(max=255))
+    call_signs = fields.List(fields.String(validate=[validate.Length(min=1, max=32), _validate_call_sign]))
+
+    @validates_schema
+    def validate_update(self, data, **kwargs):
+        if not data or ("display_name" in data and not data["display_name"].strip()):
+            raise ValidationError("A non-empty user update is required.")
+        signs = [value.strip().upper() for value in data.get("call_signs", [])]
+        if len(signs) != len(set(signs)):
+            raise ValidationError("User call signs must be unique.")
+
+
 class CreateRepeaterSchema(StrictSchema):
     call_sign = fields.String(
         allow_none=True,
