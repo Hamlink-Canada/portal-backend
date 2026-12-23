@@ -620,3 +620,44 @@ def test_entity_super_admin_can_manage_entity_owned_site(client, session_factory
 
     viewer = client.get(f"/api/v1/sites/{response.json['id']}", headers=auth("viewer"))
     assert viewer.status_code == 404
+
+
+
+def test_admin_user_directory_and_edit(client, session_factory):
+    from portal_backend.models import PortalUser
+
+    with session_factory() as session, session.begin():
+        session.add(
+            PortalUser(
+                subject="tenant/user-1", display_name="Original", username="original",
+                call_signs=["VE3ABC"],
+            )
+        )
+
+    endpoint = "/api/v1/admin/users"
+    assert client.get(endpoint, headers=auth()).status_code == 403
+    assert client.patch(endpoint, headers=auth(), json={
+        "subject": "tenant/user-1", "display_name": "Denied",
+    }).status_code == 403
+    response = client.get(f"{endpoint}?q=original", headers=auth("root"))
+    assert response.status_code == 200
+    assert response.json["pagination"]["total"] == 1
+    assert response.json["items"][0]["subject"] == "tenant/user-1"
+    assert client.get(f"{endpoint}?scope=mine", headers=auth("root")).status_code == 422
+    response = client.patch(endpoint, headers=auth("root"), json={
+        "subject": "tenant/user-1", "display_name": " Updated ",
+        "username": "new", "call_signs": ["ve3xyz"],
+    })
+    assert response.status_code == 200
+    assert response.json["display_name"] == "Updated"
+    assert response.json["call_signs"] == ["VE3XYZ"]
+    with session_factory() as session:
+        assert session.get(PortalUser, "tenant/user-1").username == "new"
+    for payload in ({"display_name": "   "}, {"call_signs": ["invalid call"]},
+                    {"call_signs": ["VE3ABC", "ve3abc"]}, {"unexpected": "other"}, {}):
+        assert client.patch(endpoint, headers=auth("root"), json={
+            "subject": "tenant/user-1", **payload,
+        }).status_code == 422
+    assert client.patch(endpoint, headers=auth("root"), json={
+        "subject": "missing", "display_name": "X",
+    }).status_code == 404
