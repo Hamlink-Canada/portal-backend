@@ -622,26 +622,42 @@ def test_entity_super_admin_can_manage_entity_owned_site(client, session_factory
     assert viewer.status_code == 404
 
 
+
 def test_admin_user_directory_and_edit(client, session_factory):
     from portal_backend.models import PortalUser
 
     with session_factory() as session, session.begin():
-        session.add(PortalUser(subject="user-1", display_name="Original", username="original", call_signs=["VE3ABC"]))
+        session.add(
+            PortalUser(
+                subject="tenant/user-1", display_name="Original", username="original",
+                call_signs=["VE3ABC"],
+            )
+        )
 
-    assert client.get('/api/v1/admin/users', headers=auth()).status_code == 403
-    assert client.patch('/api/v1/admin/users/user-1', headers=auth(), json={'display_name': 'Denied'}).status_code == 403
-    response = client.get('/api/v1/admin/users?q=original', headers=auth('root'))
+    endpoint = "/api/v1/admin/users"
+    assert client.get(endpoint, headers=auth()).status_code == 403
+    assert client.patch(endpoint, headers=auth(), json={
+        "subject": "tenant/user-1", "display_name": "Denied",
+    }).status_code == 403
+    response = client.get(f"{endpoint}?q=original", headers=auth("root"))
     assert response.status_code == 200
-    assert response.json['pagination']['total'] == 1
-    assert response.json['items'][0]['subject'] == 'user-1'
-    response = client.patch('/api/v1/admin/users/user-1', headers=auth('root'), json={
-        'display_name': ' Updated ', 'username': 'new', 'call_signs': ['ve3xyz']})
+    assert response.json["pagination"]["total"] == 1
+    assert response.json["items"][0]["subject"] == "tenant/user-1"
+    assert client.get(f"{endpoint}?scope=mine", headers=auth("root")).status_code == 422
+    response = client.patch(endpoint, headers=auth("root"), json={
+        "subject": "tenant/user-1", "display_name": " Updated ",
+        "username": "new", "call_signs": ["ve3xyz"],
+    })
     assert response.status_code == 200
-    assert response.json['display_name'] == 'Updated'
-    assert response.json['call_signs'] == ['VE3XYZ']
+    assert response.json["display_name"] == "Updated"
+    assert response.json["call_signs"] == ["VE3XYZ"]
     with session_factory() as session:
-        assert session.get(PortalUser, 'user-1').username == 'new'
-    for payload in ({'display_name': '   '}, {'call_signs': ['invalid call']},
-                    {'call_signs': ['VE3ABC', 've3abc']}, {'subject': 'other'}, {}):
-        assert client.patch('/api/v1/admin/users/user-1', headers=auth('root'), json=payload).status_code == 422
-    assert client.patch('/api/v1/admin/users/missing', headers=auth('root'), json={'display_name': 'X'}).status_code == 404
+        assert session.get(PortalUser, "tenant/user-1").username == "new"
+    for payload in ({"display_name": "   "}, {"call_signs": ["invalid call"]},
+                    {"call_signs": ["VE3ABC", "ve3abc"]}, {"unexpected": "other"}, {}):
+        assert client.patch(endpoint, headers=auth("root"), json={
+            "subject": "tenant/user-1", **payload,
+        }).status_code == 422
+    assert client.patch(endpoint, headers=auth("root"), json={
+        "subject": "missing", "display_name": "X",
+    }).status_code == 404

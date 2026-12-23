@@ -29,6 +29,12 @@ class UserSearchArgsSchema(Schema):
     q = fields.String(required=True, validate=validate.Length(min=2, max=128))
 
 
+class AdminUserListQuerySchema(StrictSchema):
+    q = fields.String(load_default="", validate=validate.Length(max=128))
+    page = fields.Integer(load_default=1, strict=False, validate=validate.Range(min=1))
+    page_size = fields.Integer(load_default=20, strict=False, validate=validate.Range(min=1, max=100))
+
+
 class ListQuerySchema(Schema):
     """Common server-side search, scope, filter, and pagination arguments."""
 
@@ -87,13 +93,14 @@ def _validate_call_sign(value):
 
 
 class UpdateUserSchema(StrictSchema):
+    subject = fields.String(required=True, validate=validate.Length(min=1, max=255))
     display_name = fields.String(validate=validate.Length(min=1, max=255))
     username = fields.String(allow_none=True, validate=validate.Length(max=255))
     call_signs = fields.List(fields.String(validate=[validate.Length(min=1, max=32), _validate_call_sign]))
 
     @validates_schema
     def validate_update(self, data, **kwargs):
-        if not data or ("display_name" in data and not data["display_name"].strip()):
+        if len(data) == 1 or ("display_name" in data and not data["display_name"].strip()):
             raise ValidationError("A non-empty user update is required.")
         signs = [value.strip().upper() for value in data.get("call_signs", [])]
         if len(signs) != len(set(signs)):

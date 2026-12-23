@@ -2,9 +2,14 @@
 
 from flask import g, jsonify
 from flask_smorest import Blueprint
+from marshmallow import RAISE
 from sqlalchemy import String, cast, func, or_, select
 
-from portal_backend.api_sec.schemas import ListQuerySchema, UpdateUserSchema, UserSearchArgsSchema
+from portal_backend.api_sec.schemas import (
+    AdminUserListQuerySchema,
+    UpdateUserSchema,
+    UserSearchArgsSchema,
+)
 from portal_backend.auth import require_access_token
 from portal_backend.database import get_session_factory
 from portal_backend.models import PortalUser
@@ -59,7 +64,7 @@ def _admin_user(user):
 
 @users_bp.get("/api/v1/admin/users")
 @require_access_token
-@users_bp.arguments(ListQuerySchema, location="query")
+@users_bp.arguments(AdminUserListQuerySchema, location="query", unknown=RAISE)
 def list_admin_users(args):
     if not is_system_super_admin(g.access_token_claims):
         return failure("system_super_admin_required", 403)
@@ -81,15 +86,15 @@ def list_admin_users(args):
         return failure("database_unavailable", 503)
 
 
-@users_bp.patch("/api/v1/admin/users/<string:subject>")
+@users_bp.patch("/api/v1/admin/users")
 @require_access_token
 @users_bp.arguments(UpdateUserSchema)
-def update_admin_user(data, subject):
+def update_admin_user(data):
     if not is_system_super_admin(g.access_token_claims):
         return failure("system_super_admin_required", 403)
     try:
         with get_session_factory()() as session, session.begin():
-            user = session.get(PortalUser, subject)
+            user = session.get(PortalUser, data.pop("subject"))
             if user is None:
                 return failure("user_not_found", 404)
             for key, value in data.items():
