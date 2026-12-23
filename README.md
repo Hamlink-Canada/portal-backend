@@ -105,9 +105,7 @@ pyCommon schema to the same database first, using its separate migration
 credential. Then apply Portal's migrations with a database account authorized
 to modify the Portal schema:
 
-Portal currently has one `0001_portal_init.py` migration containing the complete
-Portal schema for a fresh installation. Incremental migration files will be
-added after the initial full build is complete.
+Portal migrations include the initial schema and subsequent approval tables.
 
 For pyCommon, the supported input is a mounted URL file or the
 `RPT_MIGRATION_DATABASE_URL` environment variable (use a shell secret store for
@@ -203,3 +201,23 @@ API exposes Entity, Site, and Repeater list/create/edit flows. The management
 frontend performs OIDC Authorization Code with PKCE and sends the access token
 as a bearer token; the backend validates its signature, exact issuer, audience,
 and time claims.
+
+## Approval and Site allowances
+
+New users have a personal Site allowance of zero. In Profile they can request
+one personal Site; a System Super Admin can approve or reject the request in the
+review queue. Approval sets the allowance to one. Administrators can remove the
+allowance; the existing Site and its Repeaters remain operational but owners
+cannot change them until the allowance is restored. The allowance is distinct
+from an Entity's Site limit.
+
+User-created Entities submitted through Portal start pending. System Super
+Admins can approve, reject, suspend, and reapprove Entities. Owners can edit and
+resubmit rejected Entities. Pending or suspended Entities cannot create Sites,
+and suspended Entities' Sites and Repeaters cannot be changed by ordinary
+users. Administrators retain access. Decisions and reasons are recorded in the
+Portal approval history. This release provides in-app status and review only.
+
+Apply the shared `0003_entity_approval` migration before the Portal
+`0002_approvals` migration. HamClub must separately integrate the shared trusted
+creation contract documented in pyCommon before it can create approved Entities.

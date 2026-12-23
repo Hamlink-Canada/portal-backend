@@ -16,6 +16,7 @@ from portal_backend.routes import (
     sites_bp,
     users_bp,
 )
+from portal_backend.routes.approvals import approvals_bp
 from portal_backend.session import session_bp
 
 
@@ -83,4 +84,5 @@ def create_app(config=None):
     api.register_blueprint(repeaters_bp)
     api.register_blueprint(orgs_bp)
     api.register_blueprint(users_bp)
+    api.register_blueprint(approvals_bp)
     return app

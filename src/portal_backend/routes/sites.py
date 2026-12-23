@@ -9,7 +9,14 @@ from sqlalchemy.exc import IntegrityError
 from portal_backend.api_sec.schemas import CreateSiteSchema, ListQuerySchema, UpdateSiteSchema
 from portal_backend.auth import require_access_token
 from portal_backend.database import get_session_factory
-from portal_backend.models import PortalEntityProfile, PortalUser, Repeater, Site, SiteIdAllocation
+from portal_backend.models import (
+    PersonalSiteAllowance,
+    PortalEntityProfile,
+    PortalUser,
+    Repeater,
+    Site,
+    SiteIdAllocation,
+)
 from portal_backend.utils.authorization import (
     can_manage_entity,
     can_manage_repeater,
@@ -133,6 +140,8 @@ def create_site(data):
                 )
                 if entity is None or not can_manage_entity(session, owner_entity_id, claims):
                     return failure("forbidden", 403)
+                if entity.approval_status != "approved" and not is_system_super_admin(claims):
+                    return failure("entity_approval_required", 403)
                 profile = session.get(PortalEntityProfile, owner_entity_id)
                 max_sites = profile.max_sites if profile else 5
                 current_count = session.scalar(
@@ -142,6 +151,13 @@ def create_site(data):
                 )
                 if current_count >= max_sites:
                     return failure("entity_max_sites_exceeded", 409)
+            elif owner_subject and not is_system_super_admin(claims):
+                allowance = session.scalar(select(PersonalSiteAllowance).where(PersonalSiteAllowance.user_id == owner_subject).with_for_update())
+                if allowance is None or allowance.max_sites <= 0:
+                    return failure("personal_site_approval_required", 403)
+                current_count = session.scalar(select(func.count()).select_from(Site).where(Site.owner_subject == owner_subject))
+                if current_count >= allowance.max_sites:
+                    return failure("personal_site_limit_reached", 409)
             options = site_code_options(
                 session, country_code, current_app.config.get("PORTAL_SITE_CODES_FILE")
             )

@@ -70,10 +70,12 @@ def session_factory(app):
 @pytest.fixture
 def site_factory(session_factory):
     """Create a Site directly for tests that focus on another resource."""
-    from portal_backend.models import Site
+    from portal_backend.models import PersonalSiteAllowance, Site
 
     def create_site(*, owner="alice", numbering_mode="short", site_id="25000"):
         with session_factory() as session, session.begin():
+            if owner and session.get(PersonalSiteAllowance, owner) is None:
+                session.add(PersonalSiteAllowance(user_id=owner, max_sites=10))
             site = Site(
                 country_code="CA",
                 site_code="25",
