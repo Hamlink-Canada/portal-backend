@@ -15,6 +15,13 @@ def submission_id(client):
     return client.get('/api/v1/approvals', headers=auth('root')).json['requests'][0]['submission_id']
 
 
+def entity_action(client, entity_id, action, user='root', **data):
+    entity = client.get(f'/api/v1/orgs/{entity_id}', headers=auth(user)).json
+    return client.post(f'/api/v1/orgs/{entity_id}/approval', headers=auth(user), json={
+        'action': action, 'approval_version': entity['approval_version'], **data,
+    })
+
+
 @pytest.mark.parametrize("action", [[], {}, None, 1, True])
 def test_invalid_action_types_are_rejected(client, action):
     assert client.post('/api/v1/approvals/personal-site/alice', headers=auth('root'), json={'action': action}).status_code == 400
@@ -37,6 +44,8 @@ def test_personal_request_review_and_resubmission(client, session_factory):
     assert client.post('/api/v1/personal-site-request', headers=auth('alice')).status_code == 409
     assert client.post(url, headers=auth('root'), json={'action': 'remove'}).json['max_sites'] == 0
     assert client.post('/api/v1/personal-site-request', headers=auth('alice')).status_code == 201
+    assert client.post(url, headers=auth('root'), json={'action': 'remove'}).status_code == 409
+    assert client.get('/api/v1/personal-site-request', headers=auth('alice')).json['status'] == 'pending'
     history = client.get('/api/v1/approvals/history/personal_site/alice', headers=auth('alice')).json['events']
     assert [event['action'] for event in history] == ['submitted', 'reject', 'submitted', 'approve', 'remove', 'submitted']
 
@@ -51,16 +60,36 @@ def test_entity_approval_transitions_and_shared_state(client, session_factory, m
     assert client.post('/api/v1/sites', headers=auth('alice'), json=site).status_code == 403
     url = f'/api/v1/orgs/{entity_id}/approval'
     assert client.post(url, headers=auth('alice'), json={'action': 'approve'}).status_code == 403
-    assert client.post(url, headers=auth('root'), json={'action': 'reject', 'reason': 'Need details'}).status_code == 200
+    stale_version = response.json['approval_version']
+    assert entity_action(client, entity_id, 'reject', reason='Need details').status_code == 200
     assert client.get(f'/api/v1/orgs/{entity_id}', headers=auth('alice')).json['approval_reason'] == 'Need details'
-    assert client.post(url, headers=auth('alice'), json={'action': 'resubmit'}).status_code == 200
-    assert client.post(url, headers=auth('root'), json={'action': 'approve'}).status_code == 200
+    assert entity_action(client, entity_id, 'resubmit', user='alice').status_code == 200
+    assert client.post(url, headers=auth('root'), json={'action': 'approve', 'approval_version': stale_version}).status_code == 409
+    assert entity_action(client, entity_id, 'approve').status_code == 200
     created = client.post('/api/v1/sites', headers=auth('alice'), json=site)
     assert created.status_code == 201
-    assert client.post(url, headers=auth('root'), json={'action': 'suspend'}).status_code == 200
+    approved_version = client.get(f'/api/v1/orgs/{entity_id}', headers=auth('root')).json['approval_version']
+    assert entity_action(client, entity_id, 'suspend').status_code == 200
     assert client.patch(f"/api/v1/sites/{created.json['id']}", headers=auth('alice'), json={'description': 'changed'}).status_code == 404
     assert client.get(f"/api/v1/sites/{created.json['id']}", headers=auth('alice')).status_code == 200
-    assert client.post(url, headers=auth('root'), json={'action': 'approve'}).status_code == 200
+    assert client.post(url, headers=auth('root'), json={'action': 'approve', 'approval_version': approved_version}).status_code == 409
+    assert entity_action(client, entity_id, 'approve').status_code == 409
+    suspended_version = client.get(f'/api/v1/orgs/{entity_id}', headers=auth('root')).json['approval_version']
+    assert entity_action(client, entity_id, 'reapprove').status_code == 200
+    assert entity_action(client, entity_id, 'suspend').status_code == 200
+    assert client.post(url, headers=auth('root'), json={'action': 'reapprove', 'approval_version': suspended_version}).status_code == 409
+    assert entity_action(client, entity_id, 'reapprove').status_code == 200
+
+
+def test_review_version_allows_latest_profile_edits_but_requires_version(client):
+    created = client.post('/api/v1/orgs', headers=auth('alice'), json={'name': 'Before', 'entity_type': 'club'}).json
+    url = f"/api/v1/orgs/{created['id']}"
+    assert client.post(f'{url}/approval', headers=auth('root'), json={'action': 'approve'}).status_code == 409
+    assert client.post(f'{url}/approval', headers=auth('root'), json={'action': 'approve', 'approval_version': True}).status_code == 409
+    assert client.patch(url, headers=auth('alice'), json={'name': 'After'}).status_code == 200
+    result = client.post(f'{url}/approval', headers=auth('root'), json={'action': 'approve', 'approval_version': created['approval_version']})
+    assert result.status_code == 200
+    assert client.get(url, headers=auth('alice')).json['name'] == 'After'
 
 
 def test_entity_rejection_reason_is_visible_only_to_managers(client):
@@ -68,7 +97,7 @@ def test_entity_rejection_reason_is_visible_only_to_managers(client):
         'name': 'Club', 'entity_type': 'club', 'members': [{'user_id': 'viewer', 'role': 'Viewer'}]
     }).json
     url = f"/api/v1/orgs/{entity['id']}"
-    assert client.post(f'{url}/approval', headers=auth('root'), json={'action': 'reject', 'reason': 'Private review'}).status_code == 200
+    assert entity_action(client, entity['id'], 'reject', reason='Private review').status_code == 200
     assert client.get(url, headers=auth('alice')).json['approval_reason'] == 'Private review'
     assert client.get(url, headers=auth('viewer')).json['approval_reason'] is None
 
@@ -153,7 +182,8 @@ def test_sqlite_suspension_precedes_concurrent_site_creation(app, client, monkey
     monkeypatch.setattr(sites, 'resolve_site_location', lambda *args: ('FN03', 43.5, -79.0, 'CA'))
     entity = client.post('/api/v1/orgs', headers=auth('alice'), json={'name': 'Club', 'entity_type': 'club'}).json
     url = f"/api/v1/orgs/{entity['id']}/approval"
-    assert client.post(url, headers=auth('root'), json={'action': 'approve'}).status_code == 200
+    assert entity_action(client, entity['id'], 'approve').status_code == 200
+    version = client.get(f"/api/v1/orgs/{entity['id']}", headers=auth('root')).json['approval_version']
     first_locked, release, second_started = Event(), Event(), Event()
     original_event, original_begin = approvals.event, sites.begin_write
 
@@ -172,7 +202,7 @@ def test_sqlite_suspension_precedes_concurrent_site_creation(app, client, monkey
 
     def suspend():
         with app.test_client() as c:
-            return c.post(url, headers=auth('root'), json={'action': 'suspend'}).status_code
+            return c.post(url, headers=auth('root'), json={'action': 'suspend', 'approval_version': version}).status_code
 
     def create():
         with app.test_client() as c:

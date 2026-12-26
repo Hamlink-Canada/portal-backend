@@ -220,6 +220,9 @@ resubmit rejected Entities. Pending or suspended Entities cannot create Sites,
 and suspended Entities' Sites and Repeaters cannot be changed by ordinary
 users. Administrators retain access. Decisions and reasons are recorded in the
 Portal approval history. Entity review applies to the latest saved details.
+Each decision must reference the current approval version, and reapproval of a
+suspended Entity is a separate action. A stale decision cannot reverse a later
+suspension or apply to a resubmitted Entity.
 This release provides in-app status and review only.
 
 Apply the shared `0003_entity_approval` migration before the Portal

@@ -59,6 +59,7 @@ def _entity_dict(session, entity, claims):
         "description": entity.description,
         "entity_type": entity.entity_type,
         "approval_status": entity.approval_status,
+        "approval_version": latest_decision.id if latest_decision else None,
         "approval_reason": latest_decision.reason if latest_decision and entity.approval_status == "rejected" and can_manage_entity(session, entity.id, claims) else None,
         "owner_user_id": entity.owner_user_id,
         "owner_display_name": owner.display_name if owner else None,

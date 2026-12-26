@@ -171,7 +171,8 @@ def test_preview_serializes_read_and_write_sessions(monkeypatch):
         "access_token"
     ]
     headers = {"Authorization": f"Bearer {token}"}
-    entity_id = client.get("/api/v1/orgs?page_size=1", headers=headers).json["items"][0]["id"]
+    entity = client.get("/api/v1/orgs?page_size=1", headers=headers).json["items"][0]
+    entity_id = entity["id"]
     locked, release, read_started = Event(), Event(), Event()
     original_event = approvals.event
 
@@ -186,7 +187,8 @@ def test_preview_serializes_read_and_write_sessions(monkeypatch):
     def suspend():
         with app.test_client() as thread_client:
             return thread_client.post(
-                f"/api/v1/orgs/{entity_id}/approval", headers=headers, json={"action": "suspend"}
+                f"/api/v1/orgs/{entity_id}/approval", headers=headers,
+                json={"action": "suspend", "approval_version": entity["approval_version"]}
             ).status_code
 
     def read():
@@ -204,4 +206,6 @@ def test_preview_serializes_read_and_write_sessions(monkeypatch):
         release.set()
         assert first.result(timeout=5) == 200
         assert second.result(timeout=5).json["approval_status"] == "suspended"
+        third = pool.submit(read)
+        assert third.result(timeout=5).json["approval_status"] == "suspended"
     app.extensions["portal_database"].dispose()
