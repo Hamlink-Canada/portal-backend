@@ -14,13 +14,14 @@ from portal_backend.api_sec.schemas import (
     UpdateRepeaterSchema,
 )
 from portal_backend.auth import require_access_token
-from portal_backend.database import get_session_factory
+from portal_backend.database import begin_write, get_session_factory
 from portal_backend.models import Repeater, Site
 from portal_backend.utils.authorization import (
     can_manage_repeater,
     can_manage_site,
     can_view_site,
     is_system_super_admin,
+    lock_site_authorization,
     manageable_entity_ids,
     viewable_entity_ids,
 )
@@ -113,7 +114,10 @@ def get_repeater(node_id):
 def create_repeater(data, site_pk):
     try:
         with get_session_factory()() as session:
+            begin_write(session)
             site = session.get(Site, site_pk)
+            if site is not None:
+                lock_site_authorization(session, site)
             if site is None or not can_manage_site(session, site, g.access_token_claims):
                 return failure("site_not_found", 404)
             site = session.scalar(
@@ -190,7 +194,10 @@ def create_repeater(data, site_pk):
 def update_repeater(data, node_id):
     try:
         with get_session_factory()() as session:
+            begin_write(session)
             repeater = session.get(Repeater, node_id)
+            if repeater is not None:
+                lock_site_authorization(session, repeater.site)
             if repeater is None or not can_manage_repeater(session, repeater, g.access_token_claims):
                 return failure("repeater_not_found", 404)
             credential = session.get(NodeCredential, node_id)
@@ -223,7 +230,10 @@ def update_repeater(data, node_id):
 def rotate_repeater_credential(node_id):
     try:
         with get_session_factory()() as session:
+            begin_write(session)
             repeater = session.get(Repeater, node_id)
+            if repeater is not None:
+                lock_site_authorization(session, repeater.site)
             if repeater is None or not can_manage_repeater(session, repeater, g.access_token_claims):
                 return failure("repeater_not_found", 404)
             credential = session.get(NodeCredential, node_id)

@@ -6,7 +6,13 @@ import pytest
 from rpt_common.models import Entity, EntitySuperAdmin, NodeCredential
 from sqlalchemy import select
 
-from portal_backend.models import PortalEntityMember, PortalEntityProfile, Repeater, Site
+from portal_backend.models import (
+    PersonalSiteAllowance,
+    PortalEntityMember,
+    PortalEntityProfile,
+    Repeater,
+    Site,
+)
 from portal_backend.utils.site_ids import site_code_options
 
 
@@ -53,7 +59,7 @@ def test_session_returns_only_public_identity_claims_and_disables_caching(client
 
 def test_staff_can_manage_repeaters_but_cannot_edit_site(client, session_factory):
     with session_factory() as session, session.begin():
-        entity = Entity(name="Staff Entity", entity_type="club")
+        entity = Entity(name="Staff Entity", entity_type="club", approval_status="approved")
         entity.assign_owner("owner")
         session.add(entity)
         session.flush()
@@ -264,6 +270,8 @@ def test_site_location_resolution_endpoint_returns_country_and_site_codes(
 
 
 def test_site_create_validation_allocation_and_owner_policy(client, monkeypatch, session_factory):
+    with session_factory.begin() as session:
+        session.add(PersonalSiteAllowance(user_id="alice", max_sites=1))
     monkeypatch.setattr(
         "portal_backend.routes.sites.resolve_site_location",
         lambda grid, latitude=None, longitude=None: ("FN03", 43.5, -79.0, "CA"),
@@ -596,7 +604,7 @@ def test_entity_super_admin_can_manage_entity_owned_site(client, session_factory
         lambda grid, latitude=None, longitude=None: ("FN03", 43.5, -79.0, "CA"),
     )
     with session_factory() as session, session.begin():
-        entity = Entity(name="Administered Entity", entity_type="club")
+        entity = Entity(name="Administered Entity", entity_type="club", approval_status="approved")
         entity.assign_owner("owner")
         session.add(entity)
         session.flush()

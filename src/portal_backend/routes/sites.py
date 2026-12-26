@@ -8,14 +8,22 @@ from sqlalchemy.exc import IntegrityError
 
 from portal_backend.api_sec.schemas import CreateSiteSchema, ListQuerySchema, UpdateSiteSchema
 from portal_backend.auth import require_access_token
-from portal_backend.database import get_session_factory
-from portal_backend.models import PortalEntityProfile, PortalUser, Repeater, Site, SiteIdAllocation
+from portal_backend.database import begin_write, get_session_factory
+from portal_backend.models import (
+    PersonalSiteAllowance,
+    PortalEntityProfile,
+    PortalUser,
+    Repeater,
+    Site,
+    SiteIdAllocation,
+)
 from portal_backend.utils.authorization import (
     can_manage_entity,
     can_manage_repeater,
     can_manage_site,
     can_view_site,
     is_system_super_admin,
+    lock_site_authorization,
     manageable_entity_ids,
     viewable_entity_ids,
 )
@@ -126,6 +134,7 @@ def create_site(data):
 
     try:
         with get_session_factory()() as session:
+            begin_write(session)
             if owner_entity_id is not None:
                 # Lock the Entity row while enforcing its Site quota.
                 entity = session.scalar(
@@ -133,6 +142,8 @@ def create_site(data):
                 )
                 if entity is None or not can_manage_entity(session, owner_entity_id, claims):
                     return failure("forbidden", 403)
+                if entity.approval_status != "approved" and not is_system_super_admin(claims):
+                    return failure("entity_approval_required", 403)
                 profile = session.get(PortalEntityProfile, owner_entity_id)
                 max_sites = profile.max_sites if profile else 5
                 current_count = session.scalar(
@@ -142,6 +153,13 @@ def create_site(data):
                 )
                 if current_count >= max_sites:
                     return failure("entity_max_sites_exceeded", 409)
+            elif owner_subject and not is_system_super_admin(claims):
+                allowance = session.scalar(select(PersonalSiteAllowance).where(PersonalSiteAllowance.user_id == owner_subject).with_for_update())
+                if allowance is None or allowance.max_sites <= 0:
+                    return failure("personal_site_approval_required", 403)
+                current_count = session.scalar(select(func.count()).select_from(Site).where(Site.owner_subject == owner_subject))
+                if current_count >= allowance.max_sites:
+                    return failure("personal_site_limit_reached", 409)
             options = site_code_options(
                 session, country_code, current_app.config.get("PORTAL_SITE_CODES_FILE")
             )
@@ -249,7 +267,10 @@ def update_site(data, site_pk):
     claims = g.access_token_claims
     try:
         with get_session_factory()() as session:
+            begin_write(session)
             site = session.get(Site, site_pk)
+            if site is not None:
+                lock_site_authorization(session, site)
             if site is None or not can_manage_site(session, site, claims):
                 return failure("site_not_found", 404)
             site = session.scalar(

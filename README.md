@@ -105,9 +105,7 @@ pyCommon schema to the same database first, using its separate migration
 credential. Then apply Portal's migrations with a database account authorized
 to modify the Portal schema:
 
-Portal currently has one `0001_portal_init.py` migration containing the complete
-Portal schema for a fresh installation. Incremental migration files will be
-added after the initial full build is complete.
+Portal migrations include the initial schema and subsequent approval tables.
 
 For pyCommon, the supported input is a mounted URL file or the
 `RPT_MIGRATION_DATABASE_URL` environment variable (use a shell secret store for
@@ -203,3 +201,38 @@ API exposes Entity, Site, and Repeater list/create/edit flows. The management
 frontend performs OIDC Authorization Code with PKCE and sends the access token
 as a bearer token; the backend validates its signature, exact issuer, audience,
 and time claims.
+
+## Approval and Site allowances
+
+New users have a personal Site allowance of zero. In Profile they can request
+one personal Site; a System Super Admin can approve or reject the request in the
+review queue. Approval sets the allowance to one. Administrators can remove the
+allowance; the existing Site and its Repeaters remain operational but owners
+cannot change them until the allowance is restored. The allowance is distinct
+from an Entity's Site limit. A decision is tied to the submitted request shown
+in the queue; a rejected and resubmitted request must be reviewed again.
+An administrator may lower an Entity's Site limit below its current Site count;
+existing Sites remain, and no new Site may be added until capacity is available.
+
+User-created Entities submitted through Portal start pending. System Super
+Admins can approve, reject, suspend, and reapprove Entities. Owners can edit and
+resubmit rejected Entities. Pending or suspended Entities cannot create Sites,
+and suspended Entities' Sites and Repeaters cannot be changed by ordinary
+users. Administrators retain access. Decisions and reasons are recorded in the
+Portal approval history. Entity review applies to the latest saved details.
+Each decision must reference the current approval version, and reapproval of a
+suspended Entity is a separate action. A stale decision cannot reverse a later
+suspension or apply to a resubmitted Entity.
+This release provides in-app status and review only.
+
+Apply the shared `0003_entity_approval` migration before the Portal
+`0002_approvals` migration. HamClub must separately integrate the shared trusted
+creation contract documented in pyCommon before it can create approved Entities.
+
+The Portal approval migration cannot be downgraded without losing allowances,
+requests, and decision history. Before upgrading, take a consistent backup of
+the shared database and verify that it can be restored. For recovery requiring an
+older schema, stop all database writers, restore the coordinated backup, and
+deploy application versions compatible with that snapshot. Changes made after
+the backup will require separate recovery; do not drop approval tables as a
+routine application rollback.

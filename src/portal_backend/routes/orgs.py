@@ -8,8 +8,14 @@ from sqlalchemy.exc import IntegrityError
 
 from portal_backend.api_sec.schemas import CreateEntitySchema, ListQuerySchema, UpdateEntitySchema
 from portal_backend.auth import require_access_token
-from portal_backend.database import get_session_factory
-from portal_backend.models import PortalEntityMember, PortalEntityProfile, PortalUser, Site
+from portal_backend.database import begin_write, get_session_factory
+from portal_backend.models import (
+    ApprovalEvent,
+    PortalEntityMember,
+    PortalEntityProfile,
+    PortalUser,
+    Site,
+)
 from portal_backend.utils.authorization import (
     can_manage_entity,
     can_view_entity,
@@ -46,11 +52,15 @@ def _entity_dict(session, entity, claims):
     site_count = session.scalar(
         select(func.count()).select_from(Site).where(Site.owner_entity_id == entity.id)
     ) or 0
+    latest_decision = session.scalar(select(ApprovalEvent).where(ApprovalEvent.kind == "entity", ApprovalEvent.target == str(entity.id)).order_by(ApprovalEvent.id.desc()).limit(1))
     return {
         "id": entity.id,
         "name": entity.name,
         "description": entity.description,
         "entity_type": entity.entity_type,
+        "approval_status": entity.approval_status,
+        "approval_version": latest_decision.id if latest_decision else None,
+        "approval_reason": latest_decision.reason if latest_decision and entity.approval_status == "rejected" and can_manage_entity(session, entity.id, claims) else None,
         "owner_user_id": entity.owner_user_id,
         "owner_display_name": owner.display_name if owner else None,
         "can_manage": can_manage_entity(session, entity.id, claims),
@@ -143,11 +153,13 @@ def create_entity(data):
                 name=data["name"],
                 description=data.get("description"),
                 entity_type=data["entity_type"],
+                approval_status="approved" if is_system_super_admin(claims) else "pending",
             )
             if not system_managed:
                 entity.assign_owner(claims["sub"])
             session.add(entity)
             session.flush()
+            session.add(ApprovalEvent(kind="entity", target=str(entity.id), action="approve" if entity.approval_status == "approved" else "submitted", actor=claims["sub"]))
             profile = PortalEntityProfile(
                 entity_id=entity.id,
                 website=_normalize_website(data.get("website")),
@@ -200,7 +212,8 @@ def update_entity(data, entity_id):
     claims = g.access_token_claims
     try:
         with get_session_factory()() as session:
-            entity = session.get(Entity, entity_id)
+            begin_write(session)
+            entity = session.scalar(select(Entity).where(Entity.id == entity_id).with_for_update())
             if entity is None or not can_manage_entity(session, entity_id, claims):
                 return failure("entity_not_found", 404)
             if "max_sites" in data and not is_system_super_admin(claims):
@@ -219,11 +232,6 @@ def update_entity(data, entity_id):
             if "website" in data:
                 profile.website = _normalize_website(data["website"])
             if "max_sites" in data:
-                current_count = session.scalar(
-                    select(func.count()).select_from(Site).where(Site.owner_entity_id == entity_id)
-                )
-                if data["max_sites"] < current_count:
-                    return failure("max_sites_below_current_site_count", 409)
                 profile.max_sites = data["max_sites"]
             if "members" in data:
                 members = data["members"]

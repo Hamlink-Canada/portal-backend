@@ -1,17 +1,22 @@
 """SQLAlchemy engine and session construction helpers."""
 
 from flask import current_app
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
-from sqlalchemy.pool import StaticPool
+from sqlalchemy.pool import QueuePool
 
 
 def create_database_engine(database_url: str, *, in_memory=False) -> Engine:
     """Create an engine without creating or migrating database tables."""
     options = {"pool_pre_ping": True}
     if in_memory:
-        options.update(connect_args={"check_same_thread": False}, poolclass=StaticPool)
+        options.update(
+            connect_args={"check_same_thread": False},
+            poolclass=QueuePool,
+            pool_size=1,
+            max_overflow=0,
+        )
     engine = create_engine(database_url, **options)
     if engine.dialect.name == "sqlite":
 
@@ -51,3 +56,13 @@ def get_session_factory() -> sessionmaker[Session]:
     if factory is None:
         raise RuntimeError("Portal database is not configured")
     return factory
+
+
+def begin_write(session: Session) -> None:
+    """Acquire SQLite's write reservation before reading authorization state.
+
+    PostgreSQL uses row locks at the relevant reads instead. Call this before
+    any SQL in the session so SQLite cannot observe a stale authorization state.
+    """
+    if session.get_bind().dialect.name == "sqlite":
+        session.execute(text("BEGIN IMMEDIATE"))

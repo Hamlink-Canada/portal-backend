@@ -15,6 +15,7 @@ from sqlalchemy import select
 
 from portal_backend.database import get_session_factory
 from portal_backend.models import (
+    PersonalSiteAllowance,
     PortalEntityMember,
     PortalEntityProfile,
     PortalUser,
@@ -63,6 +64,7 @@ def _seed_preview_data():
             )
             for subject, name, username, call_signs, _admin in USERS
         )
+        session.add_all(PersonalSiteAllowance(user_id=subject, max_sites=5) for subject, *_ in USERS)
 
         names = [
             ("Example Radio Association", "association", "dev-user-001"),
@@ -87,6 +89,7 @@ def _seed_preview_data():
                     "Development preview organisation with editable API-backed sample data."
                 ),
                 entity_type=entity_type,
+                approval_status="approved",
             )
             if owner:
                 entity.assign_owner(owner)

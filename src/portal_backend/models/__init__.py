@@ -279,3 +279,29 @@ class PortalUser(Base):
         if len(normalized) != len(set(normalized)):
             raise ValueError("user call signs must be unique")
         return normalized
+
+
+class PersonalSiteAllowance(Base):
+    __tablename__ = "personal_site_allowances"
+    __table_args__ = (CheckConstraint("max_sites >= 0", name="valid_personal_site_limit"),)
+    user_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    max_sites: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
+
+
+class ApprovalEvent(Base):
+    """Append-only Portal record of submissions and administrator decisions."""
+    __tablename__ = "approval_events"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    kind: Mapped[str] = mapped_column(String(24), nullable=False, index=True)
+    target: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    action: Mapped[str] = mapped_column(String(24), nullable=False)
+    actor: Mapped[str] = mapped_column(String(255), nullable=False)
+    reason: Mapped[str | None] = mapped_column(String(2000))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class PersonalSiteRequest(Base):
+    __tablename__ = "personal_site_requests"
+    user_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
+    reason: Mapped[str | None] = mapped_column(String(2000))

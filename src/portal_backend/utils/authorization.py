@@ -4,7 +4,7 @@ from flask import current_app
 from rpt_common.models import Entity, EntitySuperAdmin
 from sqlalchemy import select
 
-from portal_backend.models import PortalEntityMember
+from portal_backend.models import PersonalSiteAllowance, PortalEntityMember
 
 
 def _claim_at_path(claims, path):
@@ -82,15 +82,34 @@ def can_manage_site(session, site, claims):
     if not subject:
         return False
     if site.owner_subject == subject:
-        return True
+        allowance = session.get(PersonalSiteAllowance, subject)
+        return allowance is not None and allowance.max_sites > 0
     if site.owner_entity_id is None:
         return False
     entity = session.get(Entity, site.owner_entity_id)
-    if entity is None:
+    if entity is None or entity.approval_status != "approved":
         return False
     return entity.owner_user_id == subject or session.get(
         EntitySuperAdmin, (site.owner_entity_id, subject)
     ) is not None
+
+
+def lock_site_authorization(session, site):
+    """Serialize a Site mutation with changes to its owner's approval."""
+    if site.owner_subject is not None:
+        session.scalar(
+            select(PersonalSiteAllowance)
+            .where(PersonalSiteAllowance.user_id == site.owner_subject)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    elif site.owner_entity_id is not None:
+        session.scalar(
+            select(Entity)
+            .where(Entity.id == site.owner_entity_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
 
 
 def can_manage_repeater(session, repeater, claims):
@@ -100,6 +119,9 @@ def can_manage_repeater(session, repeater, claims):
     subject = claims.get("sub")
     entity_id = repeater.site.owner_entity_id
     if not subject or entity_id is None:
+        return False
+    entity = session.get(Entity, entity_id)
+    if entity is None or entity.approval_status != "approved":
         return False
     member = session.get(PortalEntityMember, (entity_id, subject))
     return member is not None and member.role == "Staff"

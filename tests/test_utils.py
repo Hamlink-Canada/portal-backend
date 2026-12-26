@@ -105,16 +105,18 @@ def test_allocation_reserves_random_id_and_does_not_reuse_deleted_id(
 
 
 def test_authorization_uses_entity_ownership_memberships_and_super_admin(app, session_factory):
+    from portal_backend.models import PersonalSiteAllowance
     with session_factory() as session, session.begin():
         owned = Entity(name="Owned", entity_type="club")
         owned.assign_owner("owner")
-        member_entity = Entity(name="Member", entity_type="club")
+        member_entity = Entity(name="Member", entity_type="club", approval_status="approved")
         member_entity.assign_owner("other-owner")
         session.add_all([owned, member_entity])
         session.flush()
         owned_id, member_id = owned.id, member_entity.id
         session.add_all(
             [
+                PersonalSiteAllowance(user_id="owner", max_sites=1),
                 EntitySuperAdmin(entity_id=member_id, user_id="admin"),
                 PortalEntityMember(entity_id=member_id, user_id="viewer", role="Viewer"),
             ]
