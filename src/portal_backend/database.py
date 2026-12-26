@@ -1,5 +1,7 @@
 """SQLAlchemy engine and session construction helpers."""
 
+from threading import Lock
+
 from flask import current_app
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.engine import Engine
@@ -13,6 +15,19 @@ def create_database_engine(database_url: str, *, in_memory=False) -> Engine:
     if in_memory:
         options.update(connect_args={"check_same_thread": False}, poolclass=StaticPool)
     engine = create_engine(database_url, **options)
+    if in_memory:
+        # StaticPool shares one DB-API connection. Serialize its entire checkout,
+        # including reads, so a concurrent session cannot roll back another one.
+        connection_lock = Lock()
+
+        @event.listens_for(engine, "checkout")
+        def lock_preview_connection(_connection, _record, _proxy):
+            connection_lock.acquire()
+
+        @event.listens_for(engine, "checkin")
+        def unlock_preview_connection(_connection, _record):
+            connection_lock.release()
+
     if engine.dialect.name == "sqlite":
 
         @event.listens_for(engine, "connect")

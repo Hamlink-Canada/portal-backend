@@ -211,6 +211,8 @@ allowance; the existing Site and its Repeaters remain operational but owners
 cannot change them until the allowance is restored. The allowance is distinct
 from an Entity's Site limit. A decision is tied to the submitted request shown
 in the queue; a rejected and resubmitted request must be reviewed again.
+An administrator may lower an Entity's Site limit below its current Site count;
+existing Sites remain, and no new Site may be added until capacity is available.
 
 User-created Entities submitted through Portal start pending. System Super
 Admins can approve, reject, suspend, and reapprove Entities. Owners can edit and

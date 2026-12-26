@@ -1,5 +1,8 @@
 """Backend-backed development preview isolation and token tests."""
 
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
+
 import pytest
 from rpt_common.models import NodeCredential
 from sqlalchemy import select
@@ -156,4 +159,49 @@ def test_preview_users_have_distinct_entity_and_site_visibility():
     assert "Casey's Personal Site" not in visible_repeaters["dev-user-002"]
     assert len(visible_sites["dev-admin-001"]) == 18
     assert len(visible_organizations["dev-admin-001"]) > len(visible_organizations["dev-user-001"])
+    app.extensions["portal_database"].dispose()
+
+
+def test_preview_serializes_read_and_write_sessions(monkeypatch):
+    from portal_backend.routes import approvals
+
+    app = preview_app()
+    client = app.test_client()
+    token = client.post("/api/v1/dev-preview/token", json={"user_id": "dev-admin-001"}).json[
+        "access_token"
+    ]
+    headers = {"Authorization": f"Bearer {token}"}
+    entity_id = client.get("/api/v1/orgs?page_size=1", headers=headers).json["items"][0]["id"]
+    locked, release, read_started = Event(), Event(), Event()
+    original_event = approvals.event
+
+    def hold_write(session, kind, target, action, actor, reason=None):
+        if action == "suspend":
+            locked.set()
+            assert release.wait(5)
+        return original_event(session, kind, target, action, actor, reason)
+
+    monkeypatch.setattr(approvals, "event", hold_write)
+
+    def suspend():
+        with app.test_client() as thread_client:
+            return thread_client.post(
+                f"/api/v1/orgs/{entity_id}/approval", headers=headers, json={"action": "suspend"}
+            ).status_code
+
+    def read():
+        with app.test_client() as thread_client:
+            read_started.set()
+            return thread_client.get(f"/api/v1/orgs/{entity_id}", headers=headers)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(suspend)
+        assert locked.wait(5)
+        second = pool.submit(read)
+        assert read_started.wait(5)
+        with pytest.raises(TimeoutError):
+            second.result(timeout=0.15)
+        release.set()
+        assert first.result(timeout=5) == 200
+        assert second.result(timeout=5).json["approval_status"] == "suspended"
     app.extensions["portal_database"].dispose()

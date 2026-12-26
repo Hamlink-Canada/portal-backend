@@ -13,5 +13,6 @@ A user's request for a personal Site allowance. Approval currently sets that
 allowance to one.
 
 **Entity Site limit**:
-The maximum number of Portal Sites an Entity may own, separate from the personal
-Site allowance of its members and administrators.
+The limit on adding Portal Sites owned by an Entity, separate from the personal
+Site allowance of its members and administrators. Existing Sites may exceed a
+subsequently lowered limit.

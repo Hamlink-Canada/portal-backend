@@ -73,6 +73,18 @@ def test_entity_rejection_reason_is_visible_only_to_managers(client):
     assert client.get(url, headers=auth('viewer')).json['approval_reason'] is None
 
 
+def test_lowered_entity_site_limit_preserves_existing_sites(client, monkeypatch):
+    monkeypatch.setattr('portal_backend.routes.sites.resolve_site_location', lambda *args: ('FN03', 43.5, -79.0, 'CA'))
+    entity = client.post('/api/v1/orgs', headers=auth('root'), json={'name': 'Club', 'entity_type': 'club'}).json
+    site = {'name': 'Existing Site', 'grid_square': 'FN03', 'site_code': '25', 'owner_entity_id': entity['id']}
+    created = client.post('/api/v1/sites', headers=auth('root'), json=site)
+    assert created.status_code == 201
+    assert client.patch(f"/api/v1/orgs/{entity['id']}", headers=auth('root'), json={'max_sites': 0}).status_code == 200
+    assert client.get(f"/api/v1/sites/{created.json['id']}", headers=auth('root')).status_code == 200
+    site['name'] = 'Another Site'
+    assert client.post('/api/v1/sites', headers=auth('root'), json=site).status_code == 409
+
+
 def test_locked_personal_site_remains_visible(client, session_factory, site_factory):
     site_id = site_factory()
     with session_factory.begin() as session:
