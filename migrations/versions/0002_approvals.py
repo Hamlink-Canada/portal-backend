@@ -17,6 +17,6 @@ def upgrade():
 
 
 def downgrade():
-    op.drop_table("approval_events")
-    op.drop_table("personal_site_requests")
-    op.drop_table("personal_site_allowances")
+    raise RuntimeError(
+        "Approval data cannot be safely downgraded; restore a coordinated database backup."
+    )

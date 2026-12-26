@@ -8,7 +8,7 @@ from sqlalchemy.exc import IntegrityError
 
 from portal_backend.api_sec.schemas import CreateSiteSchema, ListQuerySchema, UpdateSiteSchema
 from portal_backend.auth import require_access_token
-from portal_backend.database import get_session_factory
+from portal_backend.database import begin_write, get_session_factory
 from portal_backend.models import (
     PersonalSiteAllowance,
     PortalEntityProfile,
@@ -23,6 +23,7 @@ from portal_backend.utils.authorization import (
     can_manage_site,
     can_view_site,
     is_system_super_admin,
+    lock_site_authorization,
     manageable_entity_ids,
     viewable_entity_ids,
 )
@@ -133,6 +134,7 @@ def create_site(data):
 
     try:
         with get_session_factory()() as session:
+            begin_write(session)
             if owner_entity_id is not None:
                 # Lock the Entity row while enforcing its Site quota.
                 entity = session.scalar(
@@ -265,7 +267,10 @@ def update_site(data, site_pk):
     claims = g.access_token_claims
     try:
         with get_session_factory()() as session:
+            begin_write(session)
             site = session.get(Site, site_pk)
+            if site is not None:
+                lock_site_authorization(session, site)
             if site is None or not can_manage_site(session, site, claims):
                 return failure("site_not_found", 404)
             site = session.scalar(

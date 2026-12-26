@@ -209,15 +209,25 @@ one personal Site; a System Super Admin can approve or reject the request in the
 review queue. Approval sets the allowance to one. Administrators can remove the
 allowance; the existing Site and its Repeaters remain operational but owners
 cannot change them until the allowance is restored. The allowance is distinct
-from an Entity's Site limit.
+from an Entity's Site limit. A decision is tied to the submitted request shown
+in the queue; a rejected and resubmitted request must be reviewed again.
 
 User-created Entities submitted through Portal start pending. System Super
 Admins can approve, reject, suspend, and reapprove Entities. Owners can edit and
 resubmit rejected Entities. Pending or suspended Entities cannot create Sites,
 and suspended Entities' Sites and Repeaters cannot be changed by ordinary
 users. Administrators retain access. Decisions and reasons are recorded in the
-Portal approval history. This release provides in-app status and review only.
+Portal approval history. Entity review applies to the latest saved details.
+This release provides in-app status and review only.
 
 Apply the shared `0003_entity_approval` migration before the Portal
 `0002_approvals` migration. HamClub must separately integrate the shared trusted
 creation contract documented in pyCommon before it can create approved Entities.
+
+The Portal approval migration cannot be downgraded without losing allowances,
+requests, and decision history. Before upgrading, take a consistent backup of
+the shared database and verify that it can be restored. For recovery requiring an
+older schema, stop all database writers, restore the coordinated backup, and
+deploy application versions compatible with that snapshot. Changes made after
+the backup will require separate recovery; do not drop approval tables as a
+routine application rollback.

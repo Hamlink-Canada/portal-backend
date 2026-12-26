@@ -8,7 +8,7 @@ from sqlalchemy.exc import IntegrityError
 
 from portal_backend.api_sec.schemas import CreateEntitySchema, ListQuerySchema, UpdateEntitySchema
 from portal_backend.auth import require_access_token
-from portal_backend.database import get_session_factory
+from portal_backend.database import begin_write, get_session_factory
 from portal_backend.models import (
     ApprovalEvent,
     PortalEntityMember,
@@ -59,7 +59,7 @@ def _entity_dict(session, entity, claims):
         "description": entity.description,
         "entity_type": entity.entity_type,
         "approval_status": entity.approval_status,
-        "approval_reason": latest_decision.reason if latest_decision and entity.approval_status == "rejected" else None,
+        "approval_reason": latest_decision.reason if latest_decision and entity.approval_status == "rejected" and can_manage_entity(session, entity.id, claims) else None,
         "owner_user_id": entity.owner_user_id,
         "owner_display_name": owner.display_name if owner else None,
         "can_manage": can_manage_entity(session, entity.id, claims),
@@ -211,7 +211,8 @@ def update_entity(data, entity_id):
     claims = g.access_token_claims
     try:
         with get_session_factory()() as session:
-            entity = session.get(Entity, entity_id)
+            begin_write(session)
+            entity = session.scalar(select(Entity).where(Entity.id == entity_id).with_for_update())
             if entity is None or not can_manage_entity(session, entity_id, claims):
                 return failure("entity_not_found", 404)
             if "max_sites" in data and not is_system_super_admin(claims):

@@ -6,7 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from portal_backend.auth import require_access_token
-from portal_backend.database import get_session_factory
+from portal_backend.database import begin_write, get_session_factory
 from portal_backend.models import ApprovalEvent, PersonalSiteAllowance, PersonalSiteRequest
 from portal_backend.utils.authorization import can_manage_entity, is_system_super_admin
 from portal_backend.utils.http import failure
@@ -21,6 +21,16 @@ def database_unavailable(_error):
 
 def event(session, kind, target, action, actor, reason=None):
     session.add(ApprovalEvent(kind=kind, target=str(target), action=action, actor=actor, reason=reason))
+
+
+def latest_submission_id(session, user_id):
+    return session.scalar(
+        select(ApprovalEvent.id)
+        .where(ApprovalEvent.kind == "personal_site", ApprovalEvent.target == user_id,
+               ApprovalEvent.action == "submitted")
+        .order_by(ApprovalEvent.id.desc())
+        .limit(1)
+    )
 
 
 def body():
@@ -54,6 +64,7 @@ def submit_personal_request():
     subject = g.access_token_claims["sub"]
     try:
         with get_session_factory()() as session:
+            begin_write(session)
             allowance = session.scalar(select(PersonalSiteAllowance).where(PersonalSiteAllowance.user_id == subject).with_for_update())
             if allowance is None:
                 allowance = PersonalSiteAllowance(user_id=subject, max_sites=0)
@@ -83,7 +94,7 @@ def list_approvals():
     with get_session_factory()() as session:
         entities = session.scalars(select(Entity).where(Entity.approval_status == "pending").order_by(Entity.id)).all()
         requests = session.scalars(select(PersonalSiteRequest).where(PersonalSiteRequest.status == "pending").order_by(PersonalSiteRequest.user_id)).all()
-        return jsonify(entities=[{"id": e.id, "name": e.name, "owner_user_id": e.owner_user_id} for e in entities], requests=[{"user_id": r.user_id} for r in requests])
+        return jsonify(entities=[{"id": e.id, "name": e.name, "owner_user_id": e.owner_user_id} for e in entities], requests=[{"user_id": r.user_id, "submission_id": latest_submission_id(session, r.user_id)} for r in requests])
 
 
 @approvals_bp.post("/api/v1/approvals/personal-site/<path:user_id>")
@@ -94,17 +105,22 @@ def decide_personal_request(user_id):
         return failure("forbidden", 403)
     data = body()
     action = data.get("action")
-    if action not in {"approve", "reject", "remove"}:
+    if not isinstance(action, str) or action not in {"approve", "reject", "remove"}:
         return failure("invalid_action", 400)
     try:
         reason = reason_from(data, action == "reject")
     except ValueError:
         return failure("reason_required", 400)
     with get_session_factory()() as session:
+        begin_write(session)
         allowance = session.scalar(select(PersonalSiteAllowance).where(PersonalSiteAllowance.user_id == user_id).with_for_update())
         item = session.get(PersonalSiteRequest, user_id)
         if allowance is None or (action != "remove" and (item is None or item.status != "pending")):
             return failure("request_not_found", 404)
+        if action != "remove":
+            submission_id = data.get("submission_id")
+            if type(submission_id) is not int or submission_id != latest_submission_id(session, user_id):
+                return failure("request_changed", 409)
         if action == "remove":
             allowance.max_sites = 0
             if item:
@@ -124,7 +140,7 @@ def decide_personal_request(user_id):
 def entity_approval(entity_id):
     claims, data = g.access_token_claims, body()
     action = data.get("action")
-    if action not in {"approve", "reject", "suspend", "resubmit"}:
+    if not isinstance(action, str) or action not in {"approve", "reject", "suspend", "resubmit"}:
         return failure("invalid_action", 400)
     if action != "resubmit" and not is_system_super_admin(claims):
         return failure("forbidden", 403)
@@ -133,6 +149,7 @@ def entity_approval(entity_id):
     except ValueError:
         return failure("reason_required", 400)
     with get_session_factory()() as session:
+        begin_write(session)
         entity = session.scalar(select(Entity).where(Entity.id == entity_id).with_for_update())
         if entity is None:
             return failure("entity_not_found", 404)

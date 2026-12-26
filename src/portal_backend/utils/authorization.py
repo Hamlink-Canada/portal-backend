@@ -94,6 +94,24 @@ def can_manage_site(session, site, claims):
     ) is not None
 
 
+def lock_site_authorization(session, site):
+    """Serialize a Site mutation with changes to its owner's approval."""
+    if site.owner_subject is not None:
+        session.scalar(
+            select(PersonalSiteAllowance)
+            .where(PersonalSiteAllowance.user_id == site.owner_subject)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    elif site.owner_entity_id is not None:
+        session.scalar(
+            select(Entity)
+            .where(Entity.id == site.owner_entity_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+
+
 def can_manage_repeater(session, repeater, claims):
     """Allow Site managers and Entity Staff to manage an existing Repeater."""
     if can_manage_site(session, repeater.site, claims):
